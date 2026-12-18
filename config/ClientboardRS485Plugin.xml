@@ -1,24 +1,77 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<rs485 bits="8" parity="true" delay="200" name="COM3" speed="57600" stopBits="1">
+<!--
+  Табло PR9800 на 3 секции. Активен ВАРИАНТ A. Остальные варианты ниже в комментариях:
+  скопируй нужный блок <operators> вместо текущего.
+
+  ВАЖНО:
+   * point = номер окна (рабочего места) в QSystem, как в админке. 1/2/3 - пример.
+   * protocol="8" = PR9800 у каждого окна (или default="true" у <pr9800>).
+   * По документации порт 57600 8N1, то есть parity="false".
+     Если с односекционным табло у тебя работало с parity="true", оставь как было.
+   * delay = пауза между пакетами в мс. Для нескольких контроллеров на шине лучше 100-200.
+
+  Параметры окна (<operator>) перекрывают общие (<pr9800>):
+   dispNo      - номер дисплея внутри контроллера, 0..63
+   displayType - 0 по умолч., 1 текстовый, 2 цифровой
+   resend      - true: табло пересылает пакет по внутренней шине (флаг 0x04)
+   format      - шаблон текста: {ticket} талон, {point} окно. Пример: "{ticket} {point}"
+-->
+<rs485 bits="8" parity="false" delay="150" name="COM3" speed="57600" stopBits="1">
+
+    <!-- ВАРИАНТ A: у каждой секции свой контроллер и свой адрес (1, 2, 3) -->
     <operators>
-        <operator addressRS="32" comPort="COM3" point="2" protocol="0"/>
-        <operator addressRS="32" comPort="COM3" point="101" protocol="0"/>
+        <operator point="1" addressRS="1" dispNo="0" protocol="8"/>
+        <operator point="2" addressRS="2" dispNo="0" protocol="8"/>
+        <operator point="3" addressRS="3" dispNo="0" protocol="8"/>
     </operators>
+
+    <!-- ВАРИАНТ B: один контроллер (адрес 1), внутри 3 дисплея (dispNo 0, 1, 2)
+    <operators>
+        <operator point="1" addressRS="1" dispNo="0" protocol="8"/>
+        <operator point="2" addressRS="1" dispNo="1" protocol="8"/>
+        <operator point="3" addressRS="1" dispNo="2" protocol="8"/>
+    </operators>
+    -->
+
+    <!-- ВАРИАНТ C: 3 контроллера, но на общей шине только ведущий, остальные за ним
+         на внутренней шине табло. Адреса свои, плюс resend="true".
+    <operators>
+        <operator point="1" addressRS="1" dispNo="0" resend="true" protocol="8"/>
+        <operator point="2" addressRS="2" dispNo="0" resend="true" protocol="8"/>
+        <operator point="3" addressRS="3" dispNo="0" resend="true" protocol="8"/>
+    </operators>
+    -->
+
+    <!-- ВАРИАНТ D: несколько контроллеров И несколько дисплеев в каждом (комбинация).
+         Пример: 1 и 2 окно на контроллере 1 (дисплеи 0 и 1), 3 окно на контроллере 2.
+    <operators>
+        <operator point="1" addressRS="1" dispNo="0" protocol="8"/>
+        <operator point="2" addressRS="1" dispNo="1" protocol="8"/>
+        <operator point="3" addressRS="2" dispNo="0" protocol="8"/>
+    </operators>
+    -->
+
+    <!-- ВАРИАНТ E: секции разного типа (например, номер талона цифровой, окно текстовое).
+    <operators>
+        <operator point="1" addressRS="1" dispNo="0" displayType="2" protocol="8"/>
+        <operator point="2" addressRS="1" dispNo="1" displayType="2" protocol="8"/>
+        <operator point="3" addressRS="1" dispNo="2" displayType="1" format="{ticket} {point}" protocol="8"/>
+    </operators>
+    -->
+
     <ports>
-        <port bits="8" parity="false" name="COM2" speed="14400" stopBits="1"/>
-        <port bits="8" parity="true" name="COM3" speed="57600" stopBits="1"/>
-        <port bits="8" parity="false" name="COM4" speed="57600" stopBits="1"/>
-        <port bits="8" parity="true" name="COM5" speed="115200" stopBits="1"/>
+        <port bits="8" parity="false" name="COM3" speed="57600" stopBits="1"/>
     </ports>
+
     <protocols>
         <akis brightness="254" default="false">Akis</akis>
         <docash default="false">DoCash</docash>
         <ledDisplayRu default="false">led-displays.ru</ledDisplayRu>
-        <qsystem default="true">QSystem</qsystem>
+        <qsystem default="false">QSystem</qsystem>
         <solt default="false">Solt</solt>
         <ssi default="false">SSI</ssi>
         <svetovod default="false">Svetovod</svetovod>
         <svetovodM fontName="Arial" fontSize="12" height="9" lenghtBy8="3" default="false">Svetovod M</svetovodM>
-        <pr9800 align="0" color="1" dispNo="0" displayType="0" font="0" opt="0" speed="0" default="false">PR9800</pr9800>
+        <pr9800 align="0" color="1" dispNo="0" displayType="0" font="0" opt="0" speed="0" resend="false" format="{ticket}" default="true">PR9800</pr9800>
     </protocols>
 </rs485>

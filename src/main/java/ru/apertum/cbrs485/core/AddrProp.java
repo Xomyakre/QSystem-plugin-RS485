@@ -19,6 +19,7 @@ import ru.evgenic.rxtx.serialPort.ISerialPort;
 import ru.evgenic.rxtx.serialPort.RxtxSerialPort;
 
 /**
+ * Старый (legacy) способ хранения адресов табло. Оставлен для совместимости.
  *
  * @author Evgeniy Egorov
  */
@@ -75,7 +76,8 @@ public class AddrProp {
         }
 
         public Protocol getProtocol() {
-            return protocol==null ? getdefaultProtocol() : getProtocol(); //TODO
+            // ИСПРАВЛЕНО: раньше здесь был вызов getProtocol() самого себя -> StackOverflowError
+            return protocol == null ? getdefaultProtocol() : protocol;
         }
 
     }
@@ -117,63 +119,6 @@ public class AddrProp {
         } else {
             propsXml = null;
         }
-/*
-        if (PROP_FILE.exists() && defPort == null) {
-            // подготовим порт для отсыла
-            // параметры порта
-            try (FileInputStream fis = new FileInputStream(PROP_FILE)) {
-                props.load(fis);
-            } catch (IOException ex) {
-                System.err.println(ex);
-                throw new RuntimeException(ex);
-            }
-
-            try {
-                defPort = new RxtxSerialPort(props.getProperty("port.name", "COM1"));
-            } catch (Exception ex) {
-                System.err.println(ex);
-                throw new RuntimeException(ex);
-            }
-            defProtocol = Integer.parseInt(props.getProperty("protocol", "0"));
-            defPort.setSpeed(Integer.parseInt(props.getProperty("port.speed", "6900")));
-            defPort.setDataBits(Integer.parseInt(props.getProperty("port.bits", "8")));
-            defPort.setParity(props.getProperty("port.parity", "0").equals("1") ? 1 : 0);
-            defPort.setStopBits(Integer.parseInt(props.getProperty("port.stopbits", "1")));
-            try {
-                defPort.bind(new IReceiveListener() {
-
-                    @Override
-                    public void actionPerformed(SerialPortEvent spe, byte[] bytes) {
-                        System.out.println("!!!!!!!!!!!!!!!!!!!! " + Arrays.toString(bytes));
-                    }
-
-                    @Override
-                    public void actionPerformed(SerialPortEvent spe) {
-                    }
-                });
-            } catch (Exception ex) {
-                System.err.println(ex);
-                throw new RuntimeException(ex);
-            }
-        }
-
-        if (ADDR_FILE.exists()) {
-            try (FileInputStream fis = new FileInputStream(ADDR_FILE); Scanner s = new Scanner(fis)) {
-                while (s.hasNextLine()) {
-                    final String line = s.nextLine().trim();
-                    if (!line.startsWith("#")) {
-                        final String[] ss = line.split("=");
-                        final String[] ssl = ss[1].split(" ");
-                        final int adr = Integer.parseInt(ssl[0]);
-                        addrs.put(ss[0], new Addr(ss[0], adr, ssl.length > 1 ? Integer.parseInt(ssl[1]) : 4, ssl.length > 2 ? ssl[2].getBytes()[0] : 1));
-                    }
-                }
-            } catch (IOException ex) {
-                System.err.println(ex);
-                throw new RuntimeException(ex);
-            }
-        }
-        */
     }
 
     public static AddrProp getInstanceOld() {
@@ -190,7 +135,7 @@ public class AddrProp {
     }
 
     public static void main(String[] ss) throws UnsupportedEncodingException {
-        String str = "Часто используя какую-либо систему, мы привыкаем к некоторым шаблонам работы. Но не всегда эти шаблоны оказываются оптимальными. Иногда мы даже приобретаем плохие привычки, которые приводят к беспорядку и неуклюжести в работе. Один из наилучших путей исправления таких недостатков – выработка привычки использовать хорошие приемы, которые препятствуют беспорядку.";
+        String str = "Проверка кодировки: талон А001, окно 3.";
         String str1 = URLEncoder.encode(str, "utf-8");
         String str2 = URLDecoder.decode(str1, "utf-8");
         System.out.println(str);

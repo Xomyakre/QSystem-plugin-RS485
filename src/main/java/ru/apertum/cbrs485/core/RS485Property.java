@@ -12,9 +12,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.xml.bind.JAXBContext;
@@ -58,7 +55,8 @@ public class RS485Property {
 
         p.operators.forEach(op -> {
             System.out.println(">+0-- Operator: " + op.point + " -> " + op.addressRS + " port=" + op.comPort + " __ protocol=" + op.protocol
-                    + " position=" + op.position + " direction=" + op.direction);
+                    + " position=" + op.position + " direction=" + op.direction
+                    + " dispNo=" + op.dispNo + " displayType=" + op.displayType + " resend=" + op.resend + " format=" + op.format);
         });
 
         System.out.println("qsys: " + p.protocols.qsystem.getName() + ": " + p.protocols.qsystem.getDef());
@@ -70,7 +68,8 @@ public class RS485Property {
         System.out.println("akis: " + p.protocols.akis.getName() + ": " + p.protocols.akis.getDef() + " bri=" + p.protocols.akis.getBrightness());
         if (p.protocols.pr9800 != null) {
             System.out.println("pr9800: " + p.protocols.pr9800.getName() + ": " + p.protocols.pr9800.getDef()
-                    + " disp=" + p.protocols.pr9800.getDispNo() + " type=" + p.protocols.pr9800.getDisplayType());
+                    + " disp=" + p.protocols.pr9800.getDispNo() + " type=" + p.protocols.pr9800.getDisplayType()
+                    + " resend=" + p.protocols.pr9800.getResend() + " format=" + p.protocols.pr9800.getFormat());
         }
     }
 
@@ -100,6 +99,7 @@ public class RS485Property {
             proto.setOpt(0);
             proto.setSpeed(0);
             proto.setColor(1);
+            proto.setResend(false);
             rs485Property.protocols.setPr9800(proto);
         }
         return rs485Property;
@@ -186,24 +186,6 @@ public class RS485Property {
             defPort.setDataBits(getBits());
             defPort.setParity(getParity() ? 1 : 0);
             defPort.setStopBits(getStopBits());
-            /*
-             try {
-             defPort.bind(new IReceiveListener() {
-
-             @Override
-             public void actionPerformed(SerialPortEvent spe, byte[] bytes) {
-             System.out.println("!!!!!!!!!!!!!!!!!!!! " + Arrays.toString(bytes));
-             }
-
-             @Override
-             public void actionPerformed(SerialPortEvent spe) {
-             }
-             });
-             } catch (Exception ex) {
-             System.err.println(ex);
-             throw new RuntimeException(ex);
-             }
-             */
         }
         return defPort;
     }
@@ -370,6 +352,7 @@ public class RS485Property {
         @XmlAttribute(name = "protocol", required = false)
         public void setProtocol(Integer protocol) {
             this.protocol = protocol;
+            this.prot = null; // протокол сменили - сбросим кэш
         }
 
         private Integer position;
@@ -392,6 +375,56 @@ public class RS485Property {
         @XmlAttribute(name = "direction", required = false)
         public void setDirection(String direction) {
             this.direction = direction;
+        }
+
+        // ---- PR9800: персональные параметры окна (если не заданы - берутся из <pr9800>) ----
+
+        private Integer dispNo;
+
+        /** Номер дисплея (секции) внутри контроллера, 0..63. null - общий из &lt;pr9800&gt;. */
+        public Integer getDispNo() {
+            return dispNo;
+        }
+
+        @XmlAttribute(name = "dispNo", required = false)
+        public void setDispNo(Integer dispNo) {
+            this.dispNo = dispNo;
+        }
+
+        private Integer displayType;
+
+        /** Тип дисплея: 0 по умолчанию, 1 текстовый, 2 цифровой. null - общий из &lt;pr9800&gt;. */
+        public Integer getDisplayType() {
+            return displayType;
+        }
+
+        @XmlAttribute(name = "displayType", required = false)
+        public void setDisplayType(Integer displayType) {
+            this.displayType = displayType;
+        }
+
+        private Boolean resend;
+
+        /** Флаг PACK_FLAG_RESEND (пересылка по внутренней шине табло). null - общий из &lt;pr9800&gt;. */
+        public Boolean getResend() {
+            return resend;
+        }
+
+        @XmlAttribute(name = "resend", required = false)
+        public void setResend(Boolean resend) {
+            this.resend = resend;
+        }
+
+        private String format;
+
+        /** Шаблон текста: {ticket} - талон, {point} - окно. null - общий из &lt;pr9800&gt;. */
+        public String getFormat() {
+            return format;
+        }
+
+        @XmlAttribute(name = "format", required = false)
+        public void setFormat(String format) {
+            this.format = format;
         }
 
         public ISerialPort getPort(RS485Property rsp) {
@@ -425,6 +458,7 @@ public class RS485Property {
                             public void actionPerformed(SerialPortEvent spe, byte[] bytes) {
                                 System.out.println("!!!!!!!!!!!!!!!!!!!! " + Arrays.toString(bytes));
                             }
+
                             @Override
                             public void actionPerformed(SerialPortEvent spe) {
                             }
@@ -616,32 +650,10 @@ public class RS485Property {
             return getDefaultPtotocol();
         }
 
-//        private static final HashSet<Protocol> pset = new HashSet<>();
-//
-//        public Protocol getDefaultPtotocol() {
-//            for (Protocol pset1 : pset) {
-//                if (pset1.isDef()) {
-//                    return pset1;
-//                }
-//            }
-//            return qsystem;
-//        }
-//
-//        public Protocol getPtotocolByN(Integer n) {
-//            for (Protocol pset1 : pset) {
-//                if (pset1.getNProtocol().equals(n)) {
-//                    return pset1;
-//                }
-//            }
-//            return getDefaultPtotocol();
-//        }
-
     }
 
     @XmlRootElement(name = "protocol")
     public static abstract class Protocol implements IProtocol {
-
-
 
         private Boolean def;
 
@@ -885,6 +897,35 @@ public class RS485Property {
         @XmlAttribute(name = "color", required = false)
         public void setColor(Integer color) {
             this.color = color;
+        }
+
+        private Boolean resend;
+
+        /**
+         * Флаг PACK_FLAG_RESEND (0x04) для всех окон: табло пересылает пакет по своей внутренней
+         * шине RS485 (табло из нескольких контроллеров). Можно переопределить у окна.
+         */
+        public Boolean getResend() {
+            return resend == null ? Boolean.FALSE : resend;
+        }
+
+        @XmlAttribute(name = "resend", required = false)
+        public void setResend(Boolean resend) {
+            this.resend = resend;
+        }
+
+        private String format;
+
+        /**
+         * Шаблон текста для всех окон: {ticket} - талон, {point} - окно. По умолчанию "{ticket}".
+         */
+        public String getFormat() {
+            return format;
+        }
+
+        @XmlAttribute(name = "format", required = false)
+        public void setFormat(String format) {
+            this.format = format;
         }
     }
 }

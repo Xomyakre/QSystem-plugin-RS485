@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.UnsupportedEncodingException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 import ru.apertum.cbrs485.core.Event;
 import ru.apertum.cbrs485.core.RS485Property;
@@ -16,18 +17,37 @@ import ru.apertum.qsystem.common.CustomerState;
  * Универсальный протокол табло PR9800: пакет L1 (STX/ETX) + пакет L2 (TComPacket),
  * команда вывода текста (Cmd=5), кодировка Win-1251.
  *
+ * Поддержка многосекционных табло (любой вариант устройства):
+ * <ul>
+ * <li>у каждой секции свой контроллер и свой адрес — у окна свой {@code addressRS};</li>
+ * <li>один контроллер, несколько дисплеев — у окна свой {@code dispNo} (0..63);</li>
+ * <li>секции за ведущим контроллером на внутренней шине — {@code resend="true"}
+ * (флаг PACK_FLAG_RESEND 0x04);</li>
+ * <li>секции разного типа — у окна свой {@code displayType} (0 по умолч., 1 текст, 2 цифры).</li>
+ * </ul>
+ * Значения у окна ({@code <operator .../>}) перекрывают общие из {@code <pr9800 .../>}.
+ *
  * @author Evgeniy Egorov
  */
 public class Pr9800 extends RS485Property.Pr9800Protocol {
 
+    public static final int CMD_PING = 1;
+    public static final int CMD_BRIGHTNESS = 2;
     public static final int CMD_OUT_TEXT = 5;
     public static final int PACK_FLAG_NOANSWER = 0x01;
     public static final int PACK_FLAG_NOCHECKID = 0x02;
+    /** Табло пересылает пакет по внутренней шине, если адрес не его (табло из нескольких контроллеров). */
+    public static final int PACK_FLAG_RESEND = 0x04;
     public static final int HOST_ADDR = 0;
+    public static final int DEFAULT_ADDR = 1;
+    public static final int BROADCAST_ADDR = 0xFFFF;
     public static final int STATUS_COMMAND = 0x80;
     public static final int STX = 0x02;
     public static final int ETX = 0x03;
     public static final int L2_HEAD_SIZE = 10;
+    /** DataLen не больше 511, из них 9 байт — заголовок команды вывода текста. */
+    public static final int MAX_TEXT_BYTES = 511 - 9;
+    public static final String DEFAULT_FORMAT = "{ticket}";
 
     private static final AtomicInteger PACKET_ID = new AtomicInteger(0);
 
@@ -52,52 +72,129 @@ public class Pr9800 extends RS485Property.Pr9800Protocol {
 
     @Override
     public byte[] getData(Event event, RS485Property.Operator operator, RS485Property props) {
-        System.out.println("ClientboardRS485Plugin Protocol: " + this.getName());
-
-        final boolean invited = event.state == CustomerState.STATE_INVITED
-                || event.state == CustomerState.STATE_INVITED_SECONDARY;
-        final boolean work = event.state == CustomerState.STATE_WORK
-                || event.state == CustomerState.STATE_WORK_SECONDARY;
-
-        final String text;
+        final boolean blink;
+        final boolean clear;
         switch (event.state) {
             case STATE_INVITED:
             case STATE_INVITED_SECONDARY:
+                blink = true;
+                clear = false;
+                break;
             case STATE_WORK:
             case STATE_WORK_SECONDARY:
-                text = (event.ticket == null || event.ticket.trim().isEmpty()) ? " " : event.ticket.trim();
+                blink = false;
+                clear = false;
                 break;
             case STATE_DEAD:
             case STATE_FINISH:
             case STATE_POSTPONED:
             case STATE_REDIRECT:
-                text = " ";
+                blink = false;
+                clear = true;
                 break;
             default:
                 return null;
         }
 
-        final int dest = operator.getAddressRS() == null ? 1 : operator.getAddressRS();
-        final byte[] packet = buildOutTextPacket(dest, text, invited && !work);
+        final String text = clear ? " " : formatText(event, operator);
+        final int addr = resolveAddr(operator);
+        final int disp = resolveDispNo(operator);
+        final int type = resolveDisplayType(operator);
+        final boolean resend = resolveResend(operator);
+
+        System.out.println("ClientboardRS485Plugin PR9800: window=" + event.point + " addr=" + addr
+                + " dispNo=" + disp + " displayType=" + type + " resend=" + resend + " text='" + text + "'");
+        final byte[] packet = buildOutTextPacket(addr, disp, type, resend, text, blink);
         IProtocol.printBytes(packet);
         return packet;
     }
 
-    public byte[] buildOutTextPacket(int destAddr, String text, boolean blink) {
-        final byte[] payload = buildTextPayload(text, blink);
-        return wrapCommand(destAddr, CMD_OUT_TEXT, PACK_FLAG_NOANSWER | PACK_FLAG_NOCHECKID, payload);
+    // ---------------------------------------------------------------------
+    // Параметры окна: значение у <operator> важнее общего значения в <pr9800>
+    // ---------------------------------------------------------------------
+
+    public int resolveAddr(RS485Property.Operator operator) {
+        if (operator == null || operator.getAddressRS() == null) {
+            return DEFAULT_ADDR;
+        }
+        return operator.getAddressRS() & 0xFFFF;
     }
 
-    byte[] buildTextPayload(String text, boolean blink) {
+    public int resolveDispNo(RS485Property.Operator operator) {
+        final Integer v = operator == null ? null : operator.getDispNo();
+        return (v != null ? v : nz(getDispNo())) & 0x3F;
+    }
+
+    public int resolveDisplayType(RS485Property.Operator operator) {
+        final Integer v = operator == null ? null : operator.getDisplayType();
+        return (v != null ? v : nz(getDisplayType())) & 0x03;
+    }
+
+    public boolean resolveResend(RS485Property.Operator operator) {
+        final Boolean v = operator == null ? null : operator.getResend();
+        return v != null ? v : Boolean.TRUE.equals(getResend());
+    }
+
+    /**
+     * Текст для табло по шаблону. Подстановки: {ticket} — номер талона, {point} — номер окна.
+     * Пример: format="{ticket} {point}" -> "А001 3".
+     */
+    public String formatText(Event event, RS485Property.Operator operator) {
+        final String ticket = event.ticket == null ? "" : event.ticket.trim();
+        if (ticket.isEmpty()) {
+            return " ";
+        }
+        String fmt = operator == null ? null : operator.getFormat();
+        if (fmt == null || fmt.isEmpty()) {
+            fmt = getFormat();
+        }
+        if (fmt == null || fmt.isEmpty()) {
+            fmt = DEFAULT_FORMAT;
+        }
+        final String point = event.point == null ? "" : event.point.trim();
+        final String res = fmt.replace("{ticket}", ticket).replace("{point}", point);
+        return res.isEmpty() ? " " : res;
+    }
+
+    // ---------------------------------------------------------------------
+    // Сборка пакетов
+    // ---------------------------------------------------------------------
+
+    /** Старая сигнатура: общие dispNo/displayType/resend из <pr9800>. */
+    public byte[] buildOutTextPacket(int destAddr, String text, boolean blink) {
+        return buildOutTextPacket(destAddr, nz(getDispNo()), nz(getDisplayType()),
+                Boolean.TRUE.equals(getResend()), text, blink);
+    }
+
+    public byte[] buildOutTextPacket(int destAddr, int dispNo, int displayType, boolean resend, String text, boolean blink) {
+        final byte[] payload = buildTextPayload(dispNo, displayType, text, blink);
+        return wrapCommand(destAddr, CMD_OUT_TEXT, flags(resend), payload);
+    }
+
+    /** Яркость 1..10 (команда 0x02). */
+    public byte[] buildBrightnessPacket(int destAddr, int level, boolean resend) {
+        final int lvl = Math.max(1, Math.min(10, level));
+        return wrapCommand(destAddr, CMD_BRIGHTNESS, flags(resend), new byte[]{(byte) lvl});
+    }
+
+    public static int flags(boolean resend) {
+        return PACK_FLAG_NOANSWER | PACK_FLAG_NOCHECKID | (resend ? PACK_FLAG_RESEND : 0);
+    }
+
+    byte[] buildTextPayload(int dispNo, int displayType, String text, boolean blink) {
+        final String s = (text == null || text.isEmpty()) ? " " : text;
         byte[] txt;
         try {
-            txt = (text == null || text.isEmpty() ? " " : text).getBytes("windows-1251");
+            txt = s.getBytes("windows-1251");
         } catch (UnsupportedEncodingException ex) {
-            txt = (text == null || text.isEmpty() ? " " : text).getBytes();
+            txt = s.getBytes();
+        }
+        if (txt.length > MAX_TEXT_BYTES) {
+            txt = Arrays.copyOf(txt, MAX_TEXT_BYTES);
         }
         final ByteBuffer buf = ByteBuffer.allocate(9 + txt.length);
         buf.order(ByteOrder.LITTLE_ENDIAN);
-        buf.put(IProtocol.toByte((nz(getDispNo()) & 0x3F) | displayTypeBits()));
+        buf.put(IProtocol.toByte((dispNo & 0x3F) | ((displayType & 0x03) << 6)));
         buf.put(IProtocol.toByte(nz(getFont())));
         buf.put(IProtocol.toByte(nz(getAlign())));
         buf.put(IProtocol.toByte(nz(getOpt())));
@@ -185,11 +282,6 @@ public class Pr9800 extends RS485Property.Pr9800Protocol {
                 dst.write(b);
             }
         }
-    }
-
-    private int displayTypeBits() {
-        final int type = nz(getDisplayType());
-        return (type & 0x03) << 6;
     }
 
     private static int nz(Integer v) {

@@ -85,6 +85,24 @@ public class TestRS extends javax.swing.JFrame {
             tblAddresses.setModel(new AddrsTableModel(propXml));
             loadProps(propXml);
         }
+
+        // >>> PR9800-DIAG BEGIN (вставлено скриптом, не редактировать вручную)
+        // все вкладки справа видны - переносятся на вторую строку
+        jTabbedPane1.setTabLayoutPolicy(javax.swing.JTabbedPane.WRAP_TAB_LAYOUT);
+        jTabbedPane1.addTab("PR9800 3 секции", new Pr9800ScenarioPanel(() -> propXml, () -> {
+            final ISerialPort p = new RxtxSerialPort(textFieldPortName.getText());
+            p.setSpeed(Integer.parseInt((String) comboBoxSpeed.getSelectedItem()));
+            p.setDataBits(Integer.parseInt((String) comboBoxBits.getSelectedItem()));
+            p.setParity(checkBoxParity.isSelected() ? 1 : 0);
+            p.setStopBits(Integer.parseInt((String) comboBoxStopBits.getSelectedItem()));
+            return p;
+        }));
+        // таблица "Оператор <-> Табло": ширина колонок, прокрутка, подсказки
+        if (tblAddresses.getModel() instanceof AddrsTableModel) {
+            AddrsTableModel.setupTable(tblAddresses);
+        }
+        // <<< PR9800-DIAG END
+
     }
 
     /**

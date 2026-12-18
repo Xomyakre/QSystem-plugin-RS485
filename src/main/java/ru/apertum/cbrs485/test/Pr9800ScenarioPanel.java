@@ -1,13 +1,16 @@
 package ru.apertum.cbrs485.test;
 
 import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
-import java.awt.GridLayout;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
@@ -27,12 +30,12 @@ import ru.apertum.qsystem.common.CustomerState;
 import ru.evgenic.rxtx.serialPort.ISerialPort;
 
 /**
- * Прогоняет тот же путь, что и плагин в QSystem: событие -> протокол оператора -> байты -> COM порт.
- * Вызов: номер мигает. Начало приема: номер горит. Завершение: табло гаснет.
+ * Вкладка «PR9800 3 секции».
  *
- * Блок «Диагностика PR9800» работает без настроенных окон: шлет текст на любой адрес/дисплей,
- * а «Перебор» по очереди зажигает номер шага на каждой комбинации адрес+дисплей —
- * так на объекте видно, как устроено многосекционное табло.
+ * 1. Сценарий по окну — тот же путь, что и плагин в QSystem: событие -> протокол окна -> байты -> порт.
+ * 2. Ручная отправка — на любой адрес/секцию без настройки окон.
+ * 3. Перебор — по очереди зажигает номер шага на каждой паре адрес+секция,
+ *    чтобы на объекте понять, как устроено многосекционное табло.
  */
 public class Pr9800ScenarioPanel extends JPanel {
 
@@ -41,33 +44,33 @@ public class Pr9800ScenarioPanel extends JPanel {
         ISerialPort open() throws Exception;
     }
 
-    private static final String[] TYPES = {"0 - по умолч.", "1 - текстовый", "2 - цифровой"};
+    private static final String[] TYPES = {"0 по умолч.", "1 текстовый", "2 цифровой"};
 
     private final Supplier<RS485Property> props;
     private final PortOpener portOpener;
 
     // --- сценарий по окну ---
     private final JComboBox<String> cbPoint = new JComboBox<>();
-    private final JTextField tfTicket = new JTextField("А001", 8);
-    private final JSpinner spDelay = new JSpinner(new SpinnerNumberModel(5, 1, 60, 1));
+    private final JTextField tfTicket = new JTextField("А001", 6);
+    private final JSpinner spDelay = spinner(5, 1, 60);
 
-    // --- ручная диагностика ---
-    private final JSpinner spAddr = new JSpinner(new SpinnerNumberModel(1, 0, 65535, 1));
-    private final JSpinner spDisp = new JSpinner(new SpinnerNumberModel(0, 0, 63, 1));
+    // --- ручная отправка ---
+    private final JSpinner spAddr = spinner(1, 0, 65535);
+    private final JSpinner spDisp = spinner(0, 0, 63);
     private final JComboBox<String> cbType = new JComboBox<>(TYPES);
     private final JCheckBox chResend = new JCheckBox("RESEND");
     private final JCheckBox chBlink = new JCheckBox("мигать");
-    private final JTextField tfDiagText = new JTextField("888", 8);
-    private final JSpinner spBright = new JSpinner(new SpinnerNumberModel(10, 1, 10, 1));
+    private final JTextField tfDiagText = new JTextField("888", 6);
+    private final JSpinner spBright = spinner(10, 1, 10);
 
     // --- перебор ---
-    private final JSpinner spAddrFrom = new JSpinner(new SpinnerNumberModel(1, 0, 255, 1));
-    private final JSpinner spAddrTo = new JSpinner(new SpinnerNumberModel(3, 0, 255, 1));
-    private final JSpinner spDispFrom = new JSpinner(new SpinnerNumberModel(0, 0, 63, 1));
-    private final JSpinner spDispTo = new JSpinner(new SpinnerNumberModel(2, 0, 63, 1));
-    private final JSpinner spScanDelay = new JSpinner(new SpinnerNumberModel(3, 1, 30, 1));
+    private final JSpinner spAddrFrom = spinner(1, 0, 255);
+    private final JSpinner spAddrTo = spinner(3, 0, 255);
+    private final JSpinner spDispFrom = spinner(0, 0, 63);
+    private final JSpinner spDispTo = spinner(2, 0, 63);
+    private final JSpinner spScanDelay = spinner(3, 1, 30);
 
-    private final JTextArea taLog = new JTextArea(15, 60);
+    private final JTextArea taLog = new JTextArea(10, 40);
     private volatile boolean stop;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         final Thread t = new Thread(r, "pr9800-scenario");
@@ -76,15 +79,23 @@ public class Pr9800ScenarioPanel extends JPanel {
     });
 
     public Pr9800ScenarioPanel(Supplier<RS485Property> props, PortOpener portOpener) {
-        super(new BorderLayout());
+        super(new BorderLayout(0, 4));
         this.props = props;
         this.portOpener = portOpener;
 
-        // ---------- строка 1: сценарий по окну ----------
-        final JButton btnRefresh = new JButton("Обновить окна");
-        final JButton btnInvite = new JButton("1. Вызвать");
-        final JButton btnWork = new JButton("2. Начать прием");
-        final JButton btnFinish = new JButton("3. Завершить");
+        tfTicket.setToolTipText("Номер талона, который покажется на табло");
+        spAddr.setToolTipText("Адрес контроллера табло (DstAddr). 65535 = всем");
+        spDisp.setToolTipText("Номер дисплея (секции) внутри контроллера, 0..63");
+        cbType.setToolTipText("Тип дисплея: старшие 2 бита номера дисплея");
+        chResend.setToolTipText("Флаг 0x04: табло пересылает пакет по своей внутренней шине (несколько контроллеров)");
+        spScanDelay.setToolTipText("Сколько секунд горит каждый шаг перебора");
+
+        // ---------- 1. Сценарий по окну ----------
+        final JButton btnRefresh = new JButton("Обновить");
+        btnRefresh.setToolTipText("Обновить список окон из таблицы «Оператор <-> Табло»");
+        final JButton btnInvite = new JButton("1. Вызов");
+        final JButton btnWork = new JButton("2. Прием");
+        final JButton btnFinish = new JButton("3. Конец");
         final JButton btnAll = new JButton("Весь сценарий");
 
         btnRefresh.addActionListener(e -> refreshPoints());
@@ -93,22 +104,15 @@ public class Pr9800ScenarioPanel extends JPanel {
         btnFinish.addActionListener(e -> worker.submit(() -> send(CustomerState.STATE_FINISH)));
         btnAll.addActionListener(e -> worker.submit(this::runScenario));
 
-        final JPanel row1 = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        row1.add(new JLabel("Окно:"));
-        row1.add(cbPoint);
-        row1.add(btnRefresh);
-        row1.add(new JLabel("Талон:"));
-        row1.add(tfTicket);
-        row1.add(btnInvite);
-        row1.add(btnWork);
-        row1.add(btnFinish);
-        row1.add(btnAll);
-        row1.add(new JLabel("пауза, с:"));
-        row1.add(spDelay);
+        final JPanel secScenario = section("1. Сценарий по окну (как в QSystem)",
+                row(new JLabel("Окно:"), cbPoint, btnRefresh, new JLabel("  Талон:"), tfTicket),
+                row(btnInvite, btnWork, btnFinish),
+                row(btnAll, new JLabel(" пауза, с:"), spDelay));
 
-        // ---------- строка 2: ручная отправка ----------
+        // ---------- 2. Ручная отправка ----------
         final JButton btnSend = new JButton("Отправить");
-        final JButton btnBroadcast = new JButton("Всем (FFFF)");
+        final JButton btnBroadcast = new JButton("Всем");
+        btnBroadcast.setToolTipText("Отправить на адрес FFFF - откликнутся все табло на шине");
         final JButton btnClear = new JButton("Погасить");
         final JButton btnBright = new JButton("Яркость");
 
@@ -117,63 +121,99 @@ public class Pr9800ScenarioPanel extends JPanel {
         btnClear.addActionListener(e -> worker.submit(() -> sendManual(intOf(spAddr), " ")));
         btnBright.addActionListener(e -> worker.submit(this::sendBrightness));
 
-        final JPanel row2 = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        row2.add(new JLabel("Адрес:"));
-        row2.add(spAddr);
-        row2.add(new JLabel("Дисплей (dispNo):"));
-        row2.add(spDisp);
-        row2.add(new JLabel("Тип:"));
-        row2.add(cbType);
-        row2.add(chResend);
-        row2.add(chBlink);
+        final JPanel secManual = section("2. Ручная отправка (без настройки окон)",
+                row(new JLabel("Адрес:"), spAddr, new JLabel("  Секция:"), spDisp, new JLabel("  Тип:"), cbType),
+                row(chResend, chBlink, new JLabel("  Текст:"), tfDiagText),
+                row(btnSend, btnBroadcast, btnClear, new JLabel("  "), spBright, btnBright));
 
-        final JPanel row2b = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        row2b.add(new JLabel("Текст:"));
-        row2b.add(tfDiagText);
-        row2b.add(btnSend);
-        row2b.add(btnBroadcast);
-        row2b.add(btnClear);
-        row2b.add(new JLabel("   яркость 1..10:"));
-        row2b.add(spBright);
-        row2b.add(btnBright);
-
-        // ---------- строка 3: перебор ----------
-        final JButton btnScan = new JButton("Перебор");
+        // ---------- 3. Перебор ----------
+        final JButton btnScan = new JButton("Начать перебор");
         final JButton btnStop = new JButton("Стоп");
         btnScan.addActionListener(e -> worker.submit(this::runScan));
         btnStop.addActionListener(e -> stop = true);
 
-        final JPanel row3 = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        row3.add(new JLabel("Перебор: адрес от"));
-        row3.add(spAddrFrom);
-        row3.add(new JLabel("до"));
-        row3.add(spAddrTo);
-        row3.add(new JLabel("дисплей от"));
-        row3.add(spDispFrom);
-        row3.add(new JLabel("до"));
-        row3.add(spDispTo);
-        row3.add(new JLabel("шаг, с:"));
-        row3.add(spScanDelay);
-        row3.add(new JLabel("(тип и RESEND - из строки выше)"));
-        row3.add(btnScan);
-        row3.add(btnStop);
+        final JLabel hint = new JLabel("<html><small>На табло загорается <b>номер шага</b>. Смотри, какая секция "
+                + "зажглась, и найди этот шаг в журнале ниже. Тип и RESEND берутся из блока 2.</small></html>");
 
-        final JPanel diag = new JPanel(new GridLayout(0, 1));
-        diag.setBorder(BorderFactory.createTitledBorder("Диагностика PR9800 (без настройки окон)"));
-        diag.add(row2);
-        diag.add(row2b);
-        diag.add(row3);
+        final JPanel secScan = section("3. Перебор: какая секция на каком адресе",
+                row(new JLabel("Адрес от"), spAddrFrom, new JLabel("до"), spAddrTo,
+                        new JLabel("   Секция от"), spDispFrom, new JLabel("до"), spDispTo),
+                row(new JLabel("Шаг, с:"), spScanDelay, btnScan, btnStop),
+                row(hint));
 
-        final JPanel top = new JPanel(new BorderLayout());
-        top.add(row1, BorderLayout.NORTH);
-        top.add(diag, BorderLayout.CENTER);
+        final JPanel top = new JPanel();
+        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
+        top.add(secScenario);
+        top.add(Box.createVerticalStrut(4));
+        top.add(secManual);
+        top.add(Box.createVerticalStrut(4));
+        top.add(secScan);
+
+        final JButton btnClearLog = new JButton("Очистить журнал");
+        btnClearLog.addActionListener(e -> taLog.setText(""));
 
         taLog.setEditable(false);
         taLog.setFont(new Font("Monospaced", Font.PLAIN, 12));
-        add(top, BorderLayout.NORTH);
-        add(new JScrollPane(taLog), BorderLayout.CENTER);
+        final JScrollPane spLog = new JScrollPane(taLog);
+        spLog.setBorder(BorderFactory.createTitledBorder("Журнал"));
+
+        final JPanel bottom = new JPanel(new BorderLayout());
+        bottom.add(spLog, BorderLayout.CENTER);
+        bottom.add(row(btnClearLog), BorderLayout.SOUTH);
+
+        add(new JScrollPane(top, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED) {
+            @Override
+            public Dimension getPreferredSize() {
+                // не даем блоку настроек съесть журнал
+                final Dimension d = super.getPreferredSize();
+                return new Dimension(d.width, Math.min(d.height, 360));
+            }
+        }, BorderLayout.NORTH);
+        add(bottom, BorderLayout.CENTER);
 
         refreshPoints();
+    }
+
+    // ---------------------------------------------------------------------
+    // Компоновка
+    // ---------------------------------------------------------------------
+
+    private static JSpinner spinner(int value, int min, int max) {
+        final JSpinner sp = new JSpinner(new SpinnerNumberModel(value, min, max, 1));
+        final Dimension d = sp.getPreferredSize();
+        sp.setPreferredSize(new Dimension(Math.max(55, Math.min(d.width, 70)), d.height));
+        return sp;
+    }
+
+    /** Строка элементов слева направо, по высоте не растягивается. */
+    private static JPanel row(Component... cs) {
+        final JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2)) {
+            @Override
+            public Dimension getMaximumSize() {
+                return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+            }
+        };
+        p.setAlignmentX(Component.LEFT_ALIGNMENT);
+        for (Component c : cs) {
+            p.add(c);
+        }
+        return p;
+    }
+
+    private static JPanel section(String title, JPanel... rows) {
+        final JPanel p = new JPanel() {
+            @Override
+            public Dimension getMaximumSize() {
+                return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+            }
+        };
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        p.setBorder(BorderFactory.createTitledBorder(title));
+        p.setAlignmentX(Component.LEFT_ALIGNMENT);
+        for (JPanel r : rows) {
+            p.add(r);
+        }
+        return p;
     }
 
     private static int intOf(JSpinner sp) {
@@ -201,11 +241,11 @@ public class Pr9800ScenarioPanel extends JPanel {
     }
 
     // =====================================================================
-    // Сценарий по окну (как в QSystem)
+    // 1. Сценарий по окну (как в QSystem)
     // =====================================================================
 
     private void runScenario() {
-        final long delay = ((Integer) spDelay.getValue()) * 1000L;
+        final long delay = intOf(spDelay) * 1000L;
         try {
             send(CustomerState.STATE_INVITED);
             Thread.sleep(delay);
@@ -226,7 +266,7 @@ public class Pr9800ScenarioPanel extends JPanel {
         final String point = (String) cbPoint.getSelectedItem();
         final Operator op = point == null ? null : rsp.getOperatorByPoint(point);
         if (op == null) {
-            log("Окно не выбрано или его нет на вкладке \"Оператор<->Табло\"");
+            log("Окно не выбрано или его нет в таблице «Оператор <-> Табло» (нажми «Обновить»)");
             return;
         }
         final String ticket = tfTicket.getText().trim();
@@ -237,7 +277,7 @@ public class Pr9800ScenarioPanel extends JPanel {
         String extra = "";
         if (protocol instanceof Pr9800) {
             final Pr9800 p = (Pr9800) protocol;
-            extra = " dispNo=" + p.resolveDispNo(op) + " тип=" + p.resolveDisplayType(op) + " resend=" + p.resolveResend(op);
+            extra = " секция=" + p.resolveDispNo(op) + " тип=" + p.resolveDisplayType(op) + " resend=" + p.resolveResend(op);
         }
         log("--> " + state + "  окно=" + point + " адрес=" + op.getAddressRS() + extra + " протокол=" + protocol);
         final byte[] bytes = protocol.getData(event, op, rsp);
@@ -249,7 +289,7 @@ public class Pr9800ScenarioPanel extends JPanel {
     }
 
     // =====================================================================
-    // Ручная диагностика
+    // 2. Ручная отправка
     // =====================================================================
 
     private void sendManual(int addr, String text) {
@@ -259,7 +299,7 @@ public class Pr9800ScenarioPanel extends JPanel {
         final boolean resend = chResend.isSelected();
         final String txt = (text == null || text.isEmpty()) ? " " : text;
         log("--> РУЧНАЯ адрес=" + addr + (addr == Pr9800.BROADCAST_ADDR ? " (всем)" : "")
-                + " dispNo=" + disp + " тип=" + type + " resend=" + resend + " текст='" + txt + "'");
+                + " секция=" + disp + " тип=" + type + " resend=" + resend + " текст='" + txt + "'");
         sendBytes(p.buildOutTextPacket(addr, disp, type, resend, txt, chBlink.isSelected()));
     }
 
@@ -270,10 +310,10 @@ public class Pr9800ScenarioPanel extends JPanel {
         sendBytes(pr9800().buildBrightnessPacket(addr, lvl, chResend.isSelected()));
     }
 
-    /**
-     * По очереди зажигает номер шага (1, 2, 3...) на каждой комбинации адрес+дисплей и гасит его.
-     * Смотришь на табло, какая секция загорелась, и ищешь номер шага в журнале.
-     */
+    // =====================================================================
+    // 3. Перебор
+    // =====================================================================
+
     private void runScan() {
         stop = false;
         final Pr9800 p = pr9800();
@@ -295,9 +335,8 @@ public class Pr9800ScenarioPanel extends JPanel {
         final boolean resend = chResend.isSelected();
         final long delay = intOf(spScanDelay) * 1000L;
 
-        log("=== ПЕРЕБОР: адреса " + a1 + ".." + a2 + ", дисплеи " + d1 + ".." + d2
+        log("=== ПЕРЕБОР: адреса " + a1 + ".." + a2 + ", секции " + d1 + ".." + d2
                 + ", тип=" + type + ", resend=" + resend);
-        log("    На табло загорается НОМЕР ШАГА. Запиши, какая секция зажглась на каком шаге.");
         ISerialPort port = null;
         int step = 0;
         try {
@@ -305,9 +344,8 @@ public class Pr9800ScenarioPanel extends JPanel {
             for (int a = a1; a <= a2 && !stop; a++) {
                 for (int d = d1; d <= d2 && !stop; d++) {
                     step++;
-                    final String text = String.valueOf(step);
-                    log(String.format("    шаг %3d: адрес=%d dispNo=%d", step, a, d));
-                    port.send(p.buildOutTextPacket(a, d, type, resend, text, false));
+                    log(String.format("    шаг %3d:  адрес=%d  секция=%d", step, a, d));
+                    port.send(p.buildOutTextPacket(a, d, type, resend, String.valueOf(step), false));
                     Thread.sleep(delay);
                     // гасим, чтобы одновременно горела только одна комбинация
                     port.send(p.buildOutTextPacket(a, d, type, resend, " ", false));
@@ -363,6 +401,9 @@ public class Pr9800ScenarioPanel extends JPanel {
 
     private void log(String s) {
         System.out.println(s);
-        SwingUtilities.invokeLater(() -> taLog.append(s + "\n"));
+        SwingUtilities.invokeLater(() -> {
+            taLog.append(s + "\n");
+            taLog.setCaretPosition(taLog.getDocument().getLength());
+        });
     }
 }
